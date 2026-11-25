@@ -9,7 +9,8 @@
       "telemetry_property": {
         "slug": "access",
         "name": "Email8:Access Telemetry"
-      }
+      },
+      "exposure": "internal"
     }
   ]
 }
