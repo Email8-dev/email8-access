@@ -19,12 +19,40 @@ pub struct AccessAuth {
 }
 
 /// Decode a SASL XOAUTH2/OAUTHBEARER initial response → bearer token.
+/// Decode a SASL initial response into the bearer token it carries.
+///
+/// Two shapes reach the mail listeners, and both must work:
+///
+/// * **XOAUTH2** - `user=<addr>\x01auth=Bearer <token>\x01\x01`. The token
+///   follows `auth=`.
+/// * **PLAIN** (RFC 4616) - `authzid\x00authcid\x00passwd`. The platform's
+///   SASL bridge puts the Sentin8:Auth token in the password field (the same
+///   contract IMAP `LOGIN` uses), so PLAIN authenticates with the token in the
+///   LAST NUL-delimited field.
+///
+/// Before this handled PLAIN, a ManageSieve client that offered
+/// `AUTHENTICATE "PLAIN"` (the overwhelmingly common choice) had its initial
+/// response decode to nothing and the session was answered
+/// `NO "Authentication failed"`.
 pub fn decode_xoauth2(initial: &str) -> Option<String> {
     use base64::Engine;
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(initial.as_bytes())
         .ok()?;
     let text = String::from_utf8(decoded).ok()?;
+
+    // SASL PLAIN: every field is NUL-delimited and the credential is last.
+    // (`decode_sasl` is the mechanism-aware entry point; this branch keeps
+    // the plain-text form working for callers that have no mechanism.)
+    if text.contains('\x00') {
+        if let Some(pass) = text.rsplit('\x00').next().map(|s| s.trim()) {
+            if !pass.is_empty() {
+                return Some(pass.trim_start_matches("Bearer ").to_string());
+            }
+        }
+    }
+
+    // XOAUTH2.
     for part in text.split('\x01') {
         let part = part.trim();
         if let Some(rest) = part.strip_prefix("auth=") {
@@ -32,6 +60,37 @@ pub fn decode_xoauth2(initial: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Decode a SASL initial response for a KNOWN mechanism.
+///
+/// `PLAIN` is decoded as RFC 4616 (`authzid NUL authcid NUL passwd`);
+/// everything else goes through the XOAUTH2 path. Both fall back to the
+/// generic decoder, which handles either shape.
+pub fn decode_sasl(mechanism: &str, initial: &str) -> Option<String> {
+    use base64::Engine;
+    if mechanism.eq_ignore_ascii_case("PLAIN") {
+        if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(initial.as_bytes()) {
+            if let Ok(text) = String::from_utf8(decoded) {
+                let fields: Vec<&str> = text.split('\x00').collect();
+                // (authzid, authcid, passwd) - the credential is last.
+                if let Some(pass) = fields.last().map(|s| s.trim()) {
+                    if !pass.is_empty() {
+                        return Some(pass.trim_start_matches("Bearer ").to_string());
+                    }
+                }
+            }
+        }
+    }
+    decode_xoauth2(initial)
+}
+
+/// Strip one layer of surrounding quotes from a protocol string argument.
+pub fn unquote(s: &str) -> String {
+    let t = s.trim();
+    let t = t.strip_prefix('"').unwrap_or(t);
+    let t = t.strip_suffix('"').unwrap_or(t);
+    t.to_string()
 }
 
 /// Verify the bearer token, require mail scopes, and bind the auth sub

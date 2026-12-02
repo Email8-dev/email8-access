@@ -15,6 +15,21 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use crate::auth::AccessAuth;
 use crate::config::AccessConfig;
 
+/// Largest script a client may upload (ManageSieve `MAXSIZE`).
+const MAX_SCRIPT_BYTES: usize = 1024 * 1024;
+
+/// Parse the size out of a ManageSieve literal marker such as `{123+}`.
+///
+/// ManageSieve marks a synchronising literal with BOTH a trailing `+` AND a
+/// closing `}` (`{123+}`), unlike IMAP's `{123}`. Stripping only one of them
+/// left `123+` / `123}`, `parse` failed, and every PUTSCRIPT - a 45-byte
+/// script included - was answered `NO (QUOTA/MAXSIZE) "Script too large"`.
+fn parse_literal_size(rest: &str) -> Option<usize> {
+    let tail = rest.rsplit('{').next()?;
+    let digits = tail.trim_end_matches(['+', '}']);
+    digits.trim().parse::<usize>().ok()
+}
+
 pub struct SieveSession<S> {
     stream: S,
     config: Arc<AccessConfig>,
@@ -137,17 +152,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                     .await?;
             }
             "AUTHENTICATE" => {
-                // XOAUTH2/OAUTHBEARER: the b64 token is the next word (or
-                // a continuation when absent).
+                // XOAUTH2/OAUTHBEARER/PLAIN: the b64 token is the next word
+                // (or a continuation when absent).
+                //
+                // ManageSieve clients QUOTE their string arguments -
+                // `AUTHENTICATE "PLAIN" "AAAA..."` - so the surrounding
+                // `"` must be stripped before base64 decoding. Keeping them
+                // made the decode fail, which surfaced as the server
+                // rejecting a perfectly good token with
+                // `NO "Authentication failed"`.
                 let mut parts = rest.split_whitespace();
-                let mechanism = parts.next().unwrap_or_default().to_ascii_uppercase();
-                let b64 = parts.next().unwrap_or_default().to_string();
+                let mechanism = crate::auth::unquote(parts.next().unwrap_or_default())
+                    .to_ascii_uppercase();
+                let b64 = crate::auth::unquote(parts.next().unwrap_or_default());
                 if b64.is_empty() {
                     self.write_line("+ ").await?; // continuation request
                     return Ok(false);
                 }
-                let token = crate::auth::decode_xoauth2(&b64).unwrap_or_default();
-                let _ = mechanism;
+                let token = crate::auth::decode_sasl(mechanism.as_str(), &b64).unwrap_or_default();
                 match crate::auth::verify(
                     &self.pool,
                     &self.config,
@@ -161,7 +183,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                         self.auth = Some(a);
                         self.write_line("OK").await?;
                     }
-                    Err(_) => self.write_line("NO \"Authentication failed\"").await?,
+                    Err(e) => {
+                        // Never swallow this: a bare `NO "Authentication
+                        // failed"` gives an operator nothing to act on.
+                        tracing::warn!(
+                            error = %e, mechanism = %mechanism,
+                            "email8:access: sieve AUTHENTICATE failed"
+                        );
+                        self.write_line("NO \"Authentication failed\"").await?;
+                    }
                 }
             }
             _ if self.auth.is_none() => {
@@ -205,47 +235,33 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                     .unwrap_or_default()
                     .trim_matches('"')
                     .to_string();
-                let Some(size_str) = rest
-                    .rsplit('{')
-                    .next()
-                    .and_then(|s| s.strip_suffix('+').or_else(|| s.strip_suffix('}')))
-                else {
+                let Some(n) = parse_literal_size(&rest) else {
                     self.write_line("NO \"Expected {n+} literal\"").await?;
                     return Ok(false);
                 };
-                match size_str.parse::<usize>() {
-                    Ok(n) if n <= 1024 * 1024 => {
-                        self.pending_script = Some(name);
-                        self.literal = Some((n, Vec::with_capacity(n)));
-                        self.write_line("OK").await?; // ready-for-literal
-                    }
-                    _ => {
-                        self.write_line("NO (QUOTA/MAXSIZE) \"Script too large\"")
-                            .await?
-                    }
+                if n > MAX_SCRIPT_BYTES {
+                    self.write_line("NO (QUOTA/MAXSIZE) \"Script too large\"")
+                        .await?;
+                    return Ok(false);
                 }
+                self.pending_script = Some(name);
+                self.literal = Some((n, Vec::with_capacity(n)));
+                self.write_line("OK").await?; // ready-for-literal
             }
             "CHECKSCRIPT" => {
                 // Same literal flow; compiled then discarded.
-                let Some(size_str) = rest
-                    .rsplit('{')
-                    .next()
-                    .and_then(|s| s.strip_suffix('+').or_else(|| s.strip_suffix('}')))
-                else {
+                let Some(n) = parse_literal_size(&rest) else {
                     self.write_line("NO \"Expected {n+} literal\"").await?;
                     return Ok(false);
                 };
-                match size_str.parse::<usize>() {
-                    Ok(n) if n <= 1024 * 1024 => {
-                        self.pending_script = None;
-                        self.literal = Some((n, Vec::with_capacity(n)));
-                        self.write_line("OK").await?;
-                    }
-                    _ => {
-                        self.write_line("NO (QUOTA/MAXSIZE) \"Script too large\"")
-                            .await?
-                    }
+                if n > MAX_SCRIPT_BYTES {
+                    self.write_line("NO (QUOTA/MAXSIZE) \"Script too large\"")
+                        .await?;
+                    return Ok(false);
                 }
+                self.pending_script = None;
+                self.literal = Some((n, Vec::with_capacity(n)));
+                self.write_line("OK").await?;
             }
             "SETACTIVE" => {
                 let name = rest.trim_matches('"');

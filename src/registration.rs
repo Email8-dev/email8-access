@@ -29,7 +29,12 @@ permit(principal, action == Action::\"email8:mail:write\", resource) when { prin
 permit(principal, action == Action::\"email8:mail:write\", resource) when { principal.scopes.contains(\"email8:admin:domains\") };
 permit(principal, action == Action::\"email8:mail:write\", resource) when { principal.scopes.contains(\"sentin8:sys:admin\") };
 permit(principal, action == Action::\"email8:mail:write\", resource) when { principal.scopes.contains(\"sentin8:sys:org:admin\") };
-permit(principal, action == Action::\"email8:mail:write\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };";
+permit(principal, action == Action::\"email8:mail:write\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };
+permit(principal, action == Action::\"email8:sieve:manage\", resource) when { principal.scopes.contains(\"email8:sieve:manage\") };
+permit(principal, action == Action::\"email8:sieve:manage\", resource) when { principal.scopes.contains(\"email8:admin:users\") };
+permit(principal, action == Action::\"email8:sieve:manage\", resource) when { principal.scopes.contains(\"sentin8:sys:admin\") };
+permit(principal, action == Action::\"email8:sieve:manage\", resource) when { principal.scopes.contains(\"sentin8:sys:org:admin\") };
+permit(principal, action == Action::\"email8:sieve:manage\", resource) when { principal.scopes.contains(\"sentin8:sys:env:admin\") };";
 
 /// Default declarative policy set (Sentin8:Policy design §3.2/§3.4,
 /// seeded by `vertical enroll` as `origin='platform'`, `mode='enforced'`):
@@ -64,6 +69,11 @@ const M2M_GRANTS: &[M2mGrant] = &[
             "email8:mail:read",
             "email8:mail:write",
             "email8:mail:receive",
+            // ManageSieve PUTSCRIPT/GETSCRIPT/SETACTIVE call Store's
+            // `/v1/internal/sieve/*`, which gates on `email8:sieve:manage`.
+            // Without it here every script write from the Sieve listener was
+            // refused by Store with 403.
+            "email8:sieve:manage",
             // Message blobs (IMAP FETCH BODY[] / POP3 RETR read the raw
             // message bytes from Storage; IMAP APPEND writes them) - the
             // PLATFORM vocabulary `sentin8:storage:env:*`.
