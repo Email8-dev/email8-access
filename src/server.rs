@@ -40,12 +40,14 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
     // bind (the Gate owns the well-known ports; each instance publishes
     // its actual listener map to Valkey for gate discovery). An env-pinned
     // port (dev direct-bind mode) is honored as-is.
+    let tls_acceptor = build_tls_acceptor().await;
     let mut bound = Vec::new();
     bound.extend(
         spawn_listener(
             config.clone(),
             state.pool.clone(),
             state.core.admin.policy.clone(),
+            tls_acceptor.clone(),
             config.imap,
             Proto::Imap,
             "imap",
@@ -57,6 +59,7 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
             config.clone(),
             state.pool.clone(),
             state.core.admin.policy.clone(),
+            tls_acceptor.clone(),
             config.imaps,
             Proto::Imaps,
             "imaps",
@@ -68,6 +71,7 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
             config.clone(),
             state.pool.clone(),
             state.core.admin.policy.clone(),
+            tls_acceptor.clone(),
             config.pop3,
             Proto::Pop3,
             "pop3",
@@ -79,6 +83,7 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
             config.clone(),
             state.pool.clone(),
             state.core.admin.policy.clone(),
+            tls_acceptor.clone(),
             config.pop3s,
             Proto::Pop3s,
             "pop3s",
@@ -90,6 +95,7 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
             config.clone(),
             state.pool.clone(),
             state.core.admin.policy.clone(),
+            tls_acceptor.clone(),
             config.sieve,
             Proto::Sieve,
             "sieve",
@@ -158,6 +164,40 @@ pub async fn strip_proxy_v2<S: tokio::io::AsyncRead + Unpin>(
     Ok(Some(addrs.source))
 }
 
+/// The stream contract every raw-TCP session runs on: a plain socket on the
+/// cleartext listeners, a TLS stream on the implicit-TLS ones. The sessions are
+/// generic over it, so a boxed trait object is what lets one accept loop feed
+/// either.
+pub trait BoxedTransport: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Sync + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Sync + Unpin> BoxedTransport for T {}
+
+/// The platform TLS acceptor for the implicit-TLS listeners (imaps/pop3s).
+///
+/// Built once per service boot from `sentin8-tls` (the same SNI-aware,
+/// post-quantum cert resolver the MTA and the platform plane use), so an
+/// implicit-TLS listener greets over the tenant certificate instead of
+/// speaking cleartext into a TLS ClientHello.
+async fn build_tls_acceptor() -> Option<tokio_rustls::TlsAcceptor> {
+    let tls = sentin8::tls::Sentin8Tls::builder()
+        .build()
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "email8:access: platform TLS unavailable - implicit-TLS listeners disabled");
+        })
+        .ok()?;
+    // A probe listener on an ephemeral port is the platform-approved way to
+    // obtain the acceptor: it carries the same SNI cert resolution as the
+    // real listeners, and the socket is released immediately.
+    let raw = tls
+        .raw_tcp_listener("127.0.0.1:0")
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "email8:access: TLS acceptor construction failed");
+        })
+        .ok()?;
+    Some(raw.tls_acceptor_handle())
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Proto {
     Imap,
@@ -171,6 +211,7 @@ async fn spawn_listener(
     config: Arc<AccessConfig>,
     pool: sqlx::PgPool,
     engine: std::sync::Arc<sentin8::shield::PolicyEngine>,
+    tls_acceptor: Option<tokio_rustls::TlsAcceptor>,
     spec: crate::config::ProtoListener,
     proto: Proto,
     proto_name: &'static str,
@@ -193,7 +234,42 @@ async fn spawn_listener(
                     let cfg = cfg.clone();
                     let pool = pool.clone();
                     let engine = engine.clone();
+                    let acceptor = tls_acceptor.clone();
                     tokio::spawn(async move {
+                        // Implicit (by-port) TLS listeners have no plaintext
+                        // phase: RFC 8314 §3 require the handshake to be the
+                        // first thing on the wire, so the PROXY v2 header the
+                        // gate prepends is consumed FIRST and the socket is
+                        // then wrapped BEFORE the session greets.
+                        let socket = if spec.implicit_tls {
+                            let Some(acceptor) = acceptor else {
+                                tracing::warn!(
+                                    port = bound_port,
+                                    "email8:access: implicit-TLS listener has no TLS acceptor - dropping"
+                                );
+                                return;
+                            };
+                            let mut plain = socket;
+                            if let Err(e) = strip_proxy_v2(&mut plain).await {
+                                tracing::warn!(
+                                    error = %e,
+                                    "email8:access: implicit-TLS PROXY v2 header rejected"
+                                );
+                                return;
+                            }
+                            match acceptor.accept(plain).await {
+                                Ok(tls) => Box::new(tls) as Box<dyn BoxedTransport>,
+                                Err(e) => {
+                                    tracing::warn!(
+                                        error = %e,
+                                        "email8:access: implicit-TLS handshake failed"
+                                    );
+                                    return;
+                                }
+                            }
+                        } else {
+                            Box::new(socket) as Box<dyn BoxedTransport>
+                        };
                         match proto {
                             Proto::Imap => {
                                 let session = crate::imap_session::ImapSession::new(
