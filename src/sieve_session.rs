@@ -86,20 +86,31 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
         loop {
             // Literal mode: consume exactly N bytes.
             if let Some((n, collected)) = &mut self.literal {
-                let need = *n - collected.len();
-                let window_len = need.min(chunk.len());
-                let got = tokio::time::timeout(
-                    std::time::Duration::from_secs(120),
-                    self.stream.read(&mut chunk[..window_len]),
-                )
-                .await
-                .map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::TimedOut, "literal timed out")
-                })??;
-                if got == 0 {
-                    return Ok(());
+                // Bytes already buffered from the same TCP segment come
+                // FIRST. Without this the reader always went to the socket,
+                // so a client that pipelined the literal right behind the
+                // command line (now the normal case, since a `{n+}` literal
+                // gets no continuation) blocked until its 120 s timeout.
+                let want = (*n - collected.len()).min(self.buffer.len());
+                if want > 0 {
+                    collected.extend(self.buffer.drain(..want));
                 }
-                collected.extend_from_slice(&chunk[..got]);
+                let need = *n - collected.len();
+                if need > 0 {
+                    let window_len = need.min(chunk.len());
+                    let got = tokio::time::timeout(
+                        std::time::Duration::from_secs(120),
+                        self.stream.read(&mut chunk[..window_len]),
+                    )
+                    .await
+                    .map_err(|_| {
+                        std::io::Error::new(std::io::ErrorKind::TimedOut, "literal timed out")
+                    })??;
+                    if got == 0 {
+                        return Ok(());
+                    }
+                    collected.extend_from_slice(&chunk[..got]);
+                }
                 if collected.len() >= *n {
                     let mut collected = self.literal.take().unwrap().1;
                     // The literal's TERMINATING CRLF belongs to the command,
@@ -141,6 +152,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                 let line = String::from_utf8_lossy(&line).trim().to_string();
                 if self.handle_line(line).await? {
                     return Ok(());
+                }
+                // A PUTSCRIPT/CHECKSCRIPT line arms literal mode. Any bytes
+                // already buffered behind it are SCRIPT OCTETS, not command
+                // lines, so stop line dispatch here - otherwise the script's
+                // own CRLFs were parsed as commands and answered with
+                // `NO "Unknown command"`.
+                if self.literal.is_some() {
+                    break;
                 }
             }
         }
@@ -264,7 +283,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                 }
                 self.pending_script = Some(name);
                 self.literal = Some((n, Vec::with_capacity(n)));
-                self.write_line("OK").await?; // ready-for-literal
+                // RFC 5804 §2.6: a client literal is ALWAYS the
+                // non-synchronizing form `{n+}` (the ABNF has no
+                // synchronizing variant for the client-to-server
+                // direction), so the server sends NO continuation here -
+                // the script octets follow immediately and the ONLY reply
+                // is the completion `OK`/`NO`. Emitting an extra `OK` as a
+                // "ready for literal" prompt made every PUTSCRIPT emit two
+                // replies: the client consumed the first as the verdict, so
+                // a rejected script (`NO`) was reported as `OK` (PROTO-11).
             }
             "CHECKSCRIPT" => {
                 // Same literal flow; compiled then discarded.
@@ -279,7 +306,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                 }
                 self.pending_script = None;
                 self.literal = Some((n, Vec::with_capacity(n)));
-                self.write_line("OK").await?;
+                // CHECKSCRIPT takes the same non-synchronizing literal, so
+                // it likewise gets no continuation - only the verdict.
             }
             "SETACTIVE" => {
                 let name = rest.trim_matches('"');
