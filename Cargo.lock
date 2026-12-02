@@ -1454,7 +1454,7 @@ dependencies = [
 [[package]]
 name = "email8"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "email8-contracts",
  "email8-dav-proto",
@@ -1504,7 +1504,7 @@ dependencies = [
 [[package]]
 name = "email8-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "chrono",
  "sentin8",
@@ -1518,7 +1518,7 @@ dependencies = [
 [[package]]
 name = "email8-dav-proto"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "chrono",
 ]
@@ -1526,7 +1526,7 @@ dependencies = [
 [[package]]
 name = "email8-gate-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "sentin8",
  "serde",
@@ -1540,7 +1540,7 @@ dependencies = [
 [[package]]
 name = "email8-ical"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "chrono",
  "serde",
@@ -1549,7 +1549,7 @@ dependencies = [
 [[package]]
 name = "email8-imap-proto"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "thiserror 1.0.69",
  "uuid",
@@ -1558,7 +1558,7 @@ dependencies = [
 [[package]]
 name = "email8-jmap-proto"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "serde",
  "serde_json",
@@ -1568,7 +1568,7 @@ dependencies = [
 [[package]]
 name = "email8-mail-auth"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1586,7 +1586,7 @@ dependencies = [
 [[package]]
 name = "email8-mail-core"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1602,7 +1602,7 @@ dependencies = [
 [[package]]
 name = "email8-mail-queue"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1612,7 +1612,7 @@ dependencies = [
 [[package]]
 name = "email8-sieve"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "chrono",
  "regex",
@@ -1622,7 +1622,7 @@ dependencies = [
 [[package]]
 name = "email8-smtp-proto"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "serde",
  "thiserror 1.0.69",
@@ -1631,7 +1631,7 @@ dependencies = [
 [[package]]
 name = "email8-spam"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "async-trait",
  "serde",
@@ -1644,7 +1644,7 @@ dependencies = [
 [[package]]
 name = "email8-vcard"
 version = "1.0.0"
-source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.5#ab60c1b9eb30b9ac827d3f89adff2ec3b65d2422"
+source = "git+https://github.com/Email8-dev/email8-sdk?tag=email8-v1.0.7#e25bb66773a0894c9bb215fdfa3438df0148087e"
 dependencies = [
  "serde",
  "serde_json",
