@@ -382,14 +382,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                     }
                 }
             }
-            Op::Search { criteria } => {
+            Op::Search { criteria, uid } => {
                 let Some((mailbox_id, _, _)) = self.selected else {
                     self.write_raw(&email8::imap_proto::tagged_bad(tag, "No mailbox selected"))
                         .await?;
                     return Ok(false);
                 };
                 let auth = self.auth.clone().unwrap();
-                match self.op_search(&auth, mailbox_id, &criteria).await {
+                match self.op_search(&auth, mailbox_id, &criteria, uid).await {
                     Ok(ids) => {
                         self.write_raw(&email8::imap_proto::search_line(&ids))
                             .await?;
@@ -1129,9 +1129,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
         auth: &AccessAuth,
         _mailbox_id: Uuid,
         criteria: &email8::imap_proto::SearchCriteria,
+        uid_mode: bool,
     ) -> Result<Vec<i64>, String> {
         let mut hits = Vec::new();
-        for (idx, (email_id, _)) in self.listing.iter().enumerate() {
+        for (idx, (email_id, uid)) in self.listing.iter().enumerate() {
             let client = crate::store_http::store_client().await;
             let url = format!(
                 "{}/v1/internal/email/{}/{}/{email_id}",
@@ -1188,7 +1189,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                 hit &= from.contains(&text.to_lowercase());
             }
             if hit {
-                hits.push(idx as i64 + 1);
+                // RFC 9051 §6.4.4: UID SEARCH answers UIDs, plain SEARCH
+                // answers sequence numbers. The former returned sequence
+                // numbers unconditionally, so a UID-driven client FETCHed
+                // the wrong message.
+                hits.push(if uid_mode { *uid } else { idx as i64 + 1 });
             }
         }
         Ok(hits)
@@ -1203,7 +1208,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
         keys: &[String],
         criteria: &email8::imap_proto::SearchCriteria,
     ) -> Result<Vec<(i64, i64)>, String> {
-        let candidates = self.op_search(auth, mailbox_id, criteria).await?;
+        // SORT filters on sequence numbers (RFC 5256 - its range arithmetic
+        // and the listing lookup below are both sequence-based).
+        let candidates = self.op_search(auth, mailbox_id, criteria, false).await?;
         // Gather (seq, uid, subject, from, received) for each hit.
         let mut rows: Vec<(i64, i64, String, String, String)> = Vec::new();
         for seq in candidates {
@@ -1263,7 +1270,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
         algorithm: &str,
         criteria: &email8::imap_proto::SearchCriteria,
     ) -> Result<Vec<Vec<(i64, i64)>>, String> {
-        let candidates = self.op_search(auth, mailbox_id, criteria).await?;
+        // THREAD also lists sequence numbers internally (RFC 5256).
+        let candidates = self.op_search(auth, mailbox_id, criteria, false).await?;
         let mut rows: Vec<(i64, i64, String, String)> = Vec::new();
         for seq in candidates {
             let Some((email_id, uid)) = self.listing.get((seq - 1) as usize).copied() else {
@@ -1482,14 +1490,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
             return Err(format!("destroy returned {}", resp.status()));
         }
         Ok(())
-    }
-}
-
-fn title_case(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
     }
 }
 
