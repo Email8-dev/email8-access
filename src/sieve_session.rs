@@ -101,7 +101,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                 }
                 collected.extend_from_slice(&chunk[..got]);
                 if collected.len() >= *n {
-                    let collected = self.literal.take().unwrap().1;
+                    let mut collected = self.literal.take().unwrap().1;
+                    // The literal's TERMINATING CRLF belongs to the command,
+                    // not to the next line. Leaving it in the buffer made the
+                    // leftover parse as an empty command, which the session
+                    // answered with an extra `NO "Unknown command"` - so
+                    // PUTSCRIPT looked like it had been rejected even when
+                    // the compile check had refused it (or accepted it) for
+                    // the right reason.
+                    while collected.last().copied().is_some_and(|b| b == b'\r' || b == b'\n') {
+                        collected.pop();
+                    }
+                    for _ in 0..2 {
+                        match self.buffer.first() {
+                            Some(&b'\r') | Some(&b'\n') => {
+                                self.buffer.drain(..1);
+                            }
+                            _ => break,
+                        }
+                    }
                     self.handle_literal_done(collected).await?;
                 }
                 continue;
