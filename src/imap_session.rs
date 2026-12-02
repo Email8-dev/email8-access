@@ -1247,11 +1247,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
         uid_mode: bool,
         is_move: bool,
     ) -> Result<(), String> {
-        // Resolve the destination mailbox id.
+        // Resolve the destination mailbox id. The store's mailbox ids are
+        // UUIDs (the P1 migration moved them off the legacy numeric ids),
+        // so read the id as a UUID - the former `as_i64()` never matched a
+        // real mailbox and every COPY answered "mailbox ... not found".
         let arr = self.store_mailboxes(auth).await?;
         let target = dest_mailbox.trim_matches('"');
         let empty: Vec<serde_json::Value> = Vec::new();
-        let dest_id = arr
+        let dest_id: Uuid = arr
             .as_array()
             .unwrap_or(&empty)
             .iter()
@@ -1262,7 +1265,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                     .unwrap_or(false)
             })
             .and_then(|m| m.get("id"))
-            .and_then(|v| v.as_i64())
+            .and_then(|v| v.as_str())
+            .and_then(|v| v.parse().ok())
             .ok_or_else(|| format!("mailbox {target} not found"))?;
         let targets = self.resolve_sequence(sequence, uid_mode);
         let ids: Vec<Uuid> = targets.iter().map(|(_, id, _)| *id).collect();
