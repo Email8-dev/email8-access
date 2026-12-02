@@ -337,16 +337,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pop3Session<S> {
         if ids.is_empty() {
             return;
         }
-        let _ = client
+        // The destroy is scoped to a mailbox and ids are UUIDs - the legacy
+        // `0` literal matched nothing, so DELE+QUIT silently kept the mail
+        // and the next session re-downloaded it (PROTO-10).
+        let Some(inbox_id) = inbox_mailbox_id(self, auth).await else {
+            return;
+        };
+        if let Err(e) = client
             .post(&url)
             .json(&serde_json::json!({
                 "env_id": auth.env_id,
                 "account_id": auth.account_id,
-                "mailbox_id": 0, // INBOX
+                "mailbox_id": inbox_id,
                 "email_ids": ids,
             }))
             .send()
-            .await;
+            .await
+            .and_then(|r| r.error_for_status())
+        {
+            tracing::warn!(error = %e, "email8:access: POP3 delete failed");
+        }
     }
 
     async fn write_line(&mut self, s: &str) -> std::io::Result<()> {
@@ -391,16 +401,51 @@ fn top_window(raw: &[u8], k: usize) -> Vec<u8> {
 }
 
 /// Fetch the INBOX listing (id, uid, size) via the Store data API.
+/// The account's INBOX mailbox id (mailbox ids are UUIDs, so the legacy
+/// `mailbox_id=0` literal never matched). `None` when the store is
+/// unreachable or the account has no inbox yet.
+async fn inbox_mailbox_id(
+    session: &Pop3Session<impl AsyncRead + AsyncWrite + Unpin>,
+    auth: &AccessAuth,
+) -> Option<String> {
+    let client = crate::store_http::store_client().await;
+    let url = format!(
+        "{}/v1/internal/mailboxes?env_id={}&account_id={}",
+        session.config.store_url.trim_end_matches('/'),
+        auth.env_id,
+        auth.account_id
+    );
+    let body: serde_json::Value = client.get(&url).send().await.ok()?.json().await.ok()?;
+    body.as_array()?
+        .iter()
+        .find(|m| {
+            m.get("role")
+                .and_then(|r| r.as_str())
+                .is_some_and(|r| r.eq_ignore_ascii_case("inbox"))
+        })
+        .and_then(|m| m.get("id"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
 async fn fetch_inbox(
     session: &Pop3Session<impl AsyncRead + AsyncWrite + Unpin>,
     auth: &AccessAuth,
 ) -> Vec<(Uuid, i64, i64)> {
     let client = crate::store_http::store_client().await;
+    // POP3 only ever exposes the INBOX, and mailbox ids are UUIDs - the
+    // legacy `mailbox_id=0` literal matched nothing, so STAT reported 0
+    // messages and every POP3 journey failed on an empty mailbox
+    // (PROTO-09). Resolve the inbox role first.
+    let Some(inbox_id) = inbox_mailbox_id(session, auth).await else {
+        return Vec::new();
+    };
     let url = format!(
-        "{}/v1/internal/mailbox/emails?env_id={}&account_id={}&mailbox_id=0",
+        "{}/v1/internal/mailbox/emails?env_id={}&account_id={}&mailbox_id={}",
         session.config.store_url.trim_end_matches('/'),
         auth.env_id,
-        auth.account_id
+        auth.account_id,
+        inbox_id
     );
     let Ok(resp) = client.get(&url).send().await else {
         return Vec::new();

@@ -39,6 +39,10 @@ pub struct ImapSession<S> {
     pending_expunge: Vec<Uuid>,
     /// The most recent APPEND literal bytes (set by the receiver loop).
     append_literal: Option<Vec<u8>>,
+    /// Set while an IDLE is in progress: (tag, message count at entry).
+    /// RFC 2177 §3 requires the server to `+` an IDLE and then answer
+    /// `tag OK` only after `DONE`.
+    idling: Option<(String, usize)>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
@@ -58,6 +62,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
             selected: None,
             listing: Vec::new(),
             pending_expunge: Vec::new(),
+            idling: None,
             append_literal: None,
         }
     }
@@ -76,14 +81,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
         .await?;
         let mut buf = [0u8; 8192];
         loop {
-            let n = tokio::time::timeout(
-                std::time::Duration::from_secs(30 * 60),
-                self.stream.read(&mut buf),
-            )
-            .await
-            .map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::TimedOut, "session timed out")
-            })??;
+            // While an IDLE is in progress the session must still ANNOUNCE
+            // new mail (RFC 2177 §3) - the client sends nothing until DONE,
+            // so a full-length read would never wake up and the EXISTS
+            // would only be reported after the client had already given up
+            // (IMAP-06). Idling reads therefore use a short poll interval
+            // and check the mailbox listing between reads.
+            let read_timeout = if self.idling.is_some() {
+                std::time::Duration::from_secs(1)
+            } else {
+                std::time::Duration::from_secs(30 * 60)
+            };
+            let read = tokio::time::timeout(read_timeout, self.stream.read(&mut buf)).await;
+            let n = match read {
+                Ok(n) => n?,
+                Err(_) => {
+                    // Idle tick: announce mail that arrived since the last
+                    // check, then keep waiting.
+                    self.idle_tick().await?;
+                    continue;
+                }
+            };
             if n == 0 {
                 return Ok(());
             }
@@ -111,6 +129,32 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                 }
             }
         }
+    }
+
+    /// Announce new mail while an IDLE is in progress (RFC 2177 §3).
+    ///
+    /// The mailbox listing is a SNAPSHOT taken at SELECT, so the only way to
+    /// notice a delivery is to re-read it. `seen` is the count the client
+    /// last knew about; it advances as we announce, so one message produces
+    /// exactly one EXISTS.
+    async fn idle_tick(&mut self) -> std::io::Result<()> {
+        let Some((_, seen)) = self.idling.clone() else {
+            return Ok(());
+        };
+        let (Some((mailbox_id, _, _)), Some(auth)) = (self.selected, self.auth.clone()) else {
+            return Ok(());
+        };
+        let fresh = self.store_mailbox_listing(&auth, mailbox_id).await;
+        if fresh.len() > seen {
+            self.listing = fresh;
+            let count = self.listing.len();
+            self.write_raw(&email8::imap_proto::untagged(format!("{count} EXISTS")))
+                .await?;
+            if let Some((tag, _)) = self.idling.clone() {
+                self.idling = Some((tag, count));
+            }
+        }
+        Ok(())
     }
 
     /// Returns `true` on LOGOUT.
@@ -154,7 +198,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                 self.write_raw(&email8::imap_proto::tagged_ok(tag, "CAPABILITY completed"))
                     .await?;
             }
-            Op::Noop | Op::Check | Op::Done => {
+            // DONE is handled by its own arm (it completes an IDLE with the
+            // IDLE's tag, not this command's).
+            Op::Noop | Op::Check => {
                 self.write_raw(&email8::imap_proto::tagged_ok(tag, "NOOP completed"))
                     .await?;
             }
@@ -553,11 +599,39 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                 }
             }
             Op::Idle => {
-                // IDLE: push exists via the changelog SSE stream (Store);
-                // the session acknowledges and ends the idle on DONE.
-                self.write_raw(&email8::imap_proto::untagged("OK IDLE started"))
-                    .await?;
-                // The receiver yields Op::Done on the DONE line.
+                // RFC 2177 §3: `+ idling` continues the command, and the
+                // tagged OK is sent only when DONE arrives. The former
+                // handler answered the tag IMMEDIATELY with an untagged
+                // `* OK IDLE started` and no continuation, so a conforming
+                // client waited for a `+` that never came and every IDLE
+                // test failed on "not accepted" (IMAP-06).
+                self.write_raw("+ idling\r\n").await?;
+                self.idling = Some((tag.to_string(), self.listing.len()));
+            }
+            Op::Done => {
+                // End of an IDLE: complete the original tagged command, and
+                // report any mail that arrived while we were idling.
+                if let Some((idle_tag, seen)) = self.idling.take() {
+                    // The listing is a SNAPSHOT taken at SELECT, so a message
+                    // delivered during the idle is invisible until we
+                    // re-read it - the whole point of IDLE is to announce
+                    // exactly that (IMAP-06).
+                    if let (Some((mailbox_id, _, _)), Some(auth)) =
+                        (self.selected, self.auth.clone())
+                    {
+                        let fresh = self.store_mailbox_listing(&auth, mailbox_id).await;
+                        if fresh.len() > seen {
+                            self.write_raw(&email8::imap_proto::untagged(format!(
+                                "{} EXISTS",
+                                fresh.len()
+                            )))
+                            .await?;
+                        }
+                        self.listing = fresh;
+                    }
+                    self.write_raw(&email8::imap_proto::tagged_ok(&idle_tag, "IDLE terminated"))
+                        .await?;
+                }
             }
             Op::Enable { capabilities } => {
                 let supported: Vec<String> = capabilities
@@ -887,14 +961,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                         lines.push(email8::imap_proto::fetch_item(seq, "UID", uid.to_string()));
                     }
                     FetchItem::Flags => {
+                        // Stored JMAP keywords render as IMAP system flags:
+                        // `$seen` is `\Seen` on the wire (RFC 9051 §2.3.2),
+                        // and a user keyword passes through unchanged.
                         let flags = meta
                             .get("keywords")
                             .and_then(|v| v.as_array())
                             .map(|a| {
                                 a.iter()
-                                    .filter_map(|k| {
-                                        k.as_str().map(|s| format!("\\{}", title_case(s)))
-                                    })
+                                    .filter_map(|k| k.as_str())
+                                    .map(email8::imap_proto::keyword_to_imap_flag)
                                     .collect::<Vec<_>>()
                                     .join(" ")
                             })
@@ -1008,6 +1084,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                             self.config.store_url.trim_end_matches('/'),
                         );
                         let set = matches!(item, StoreItem::Add(_) | StoreItem::Flags(_));
+                        // `\Seen` and `$seen` are the same state under two
+                        // names (RFC 9051 §2.3.2 / RFC 8621 §4.1.1). Storing
+                        // the wire form verbatim left a bare `seen` keyword
+                        // that no JMAP client recognises (PROTO-07).
+                        let keywords: Vec<String> = flags
+                            .iter()
+                            .map(|f| email8::imap_proto::imap_flag_to_keyword(f))
+                            .filter(|k| !k.is_empty())
+                            .collect();
                         let _ = client
                             .post(&url)
                             .json(&serde_json::json!({
@@ -1015,7 +1100,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                                 "account_id": auth.account_id,
                                 "email_id": email_id,
                                 "set": set,
-                                "keywords": flags,
+                                "keywords": keywords,
                             }))
                             .send()
                             .await;
