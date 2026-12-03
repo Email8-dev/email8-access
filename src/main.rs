@@ -13,6 +13,8 @@
 //! data API - Access never writes mail tables directly.
 
 #[allow(dead_code)]
+mod admin;
+#[allow(dead_code)]
 mod auth;
 #[allow(dead_code)]
 mod config;

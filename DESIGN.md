@@ -166,7 +166,7 @@ No state machines live here: mailbox state transitions are Store's
 |---|---|---|---|
 | GET | `/v1/health` | none | liveness (version/build) |
 | ANY | `/dav`, `/dav/`, `/dav/{*path}` | bearer + Shield `email8:mail:read`/`:write` | CalDAV/CardDAV/WebDAV dispatcher: OPTIONS, PROPFIND (Depth 0/1), REPORT (calendar-query / addressbook-query / sync-collection), PROPPATCH, MKCOL, MKCALENDAR, GET, PUT, DELETE, COPY/MOVE, LOCK, UNLOCK, ACL |
-| GET/POST | `/v1/admin/{*page}` | `email8:admin:imap`/`:sieve` | SDUI admin pages `imap` (0xe873) and `sieve` (0xe0b9) |
+| GET `/v1/admin/ui/{page}`, POST/GET `/v1/admin/{*page}` | `email8:mail:read` (imap page) / `email8:sieve:manage` (sieve page) | SDUI admin pages `imap` (0xe873) and `sieve` (0xe0b9): mailbox inventory + script registry from the store's tables |
 | * | `/v1/admin/policy-sets…`, `/v1/admin/relations…`, `/v1/admin/attributes…` | platform policy admin | shared Shield admin surface |
 | GET | `/v1/health` (spec'd) | none | OpenAPI-registered |
 
@@ -195,7 +195,7 @@ workload (`sentin8:bus:consume`, `sentin8:stat:measure`).
 | `GET /v1/internal/email/{env}/{account}/{id}` | body/structure fetch |
 | `POST /v1/internal/sieve/{list,get,put,setactive,delete,rename}` | ManageSieve commands |
 | `GET/POST /v1/internal/acl/{rights,grant,revoke}` | ACL / shared folders |
-| calendar/contact/file equivalents over the data API | DAV dispatcher |
+| `POST /v1/internal/dav/{collection,collection/update,item/put,item/get,item/delete,item/list}` | the DAV dispatcher's full persistence (MKCOL/MKCALENDAR, PROPPATCH, PUT/GET/DELETE, PROPFIND depth-1 + the REPORT family) - DAV is a projection, the store owns the tables and the blobs (access design §6) |
 
 ```mermaid
 sequenceDiagram

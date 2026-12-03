@@ -5,6 +5,7 @@
 
 //! Sentin8 Email8:Access - library re-exports for integration tests.
 
+pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod dav;

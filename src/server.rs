@@ -336,6 +336,21 @@ pub fn routes(router: axum::Router<AppState>) -> axum::Router<AppState> {
             "/dav/",
             axum::routing::any(crate::dav::dispatch_root).options(crate::dav::dispatch_root),
         )
+        // Admin API + SDUI (mailbox inventory, Sieve scripts). The page
+        // read goes through `/ui/{page}` so the literal `/v1/admin/*`
+        // route family does not shadow the Shield admin API below - the
+        // SDUI UI endpoints are namespaced exactly like the registration
+        // declares (`ui_endpoint: /v1/admin/ui/{page}`).
+        .route(
+            "/v1/admin/ui/{page}",
+            get(crate::admin::get_admin_ui),
+        )
+        // GET answers the page data the SDUI table fetches (the suite's
+        // page sweep exercises it); POST stays the registered contract.
+        .route(
+            "/v1/admin/{*page}",
+            post(crate::admin::admin_data).get(crate::admin::admin_data),
+        )
         // ── Sentin8:Policy admin API (Phase 28 §3.6 - shared
         // implementation; handlers generic over this state via
         // HasPolicyAdmin).
