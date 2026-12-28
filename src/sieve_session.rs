@@ -291,7 +291,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SieveSession<S> {
                 // is the completion `OK`/`NO`. Emitting an extra `OK` as a
                 // "ready for literal" prompt made every PUTSCRIPT emit two
                 // replies: the client consumed the first as the verdict, so
-                // a rejected script (`NO`) was reported as `OK` (PROTO-11).
+                // a rejected script (`NO`) was reported as `OK`.
             }
             "CHECKSCRIPT" => {
                 // Same literal flow; compiled then discarded.

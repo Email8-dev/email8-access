@@ -339,7 +339,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Pop3Session<S> {
         }
         // The destroy is scoped to a mailbox and ids are UUIDs - the legacy
         // `0` literal matched nothing, so DELE+QUIT silently kept the mail
-        // and the next session re-downloaded it (PROTO-10).
+        // and the next session re-downloaded it.
         let Some(inbox_id) = inbox_mailbox_id(self, auth).await else {
             return;
         };
@@ -435,8 +435,8 @@ async fn fetch_inbox(
     let client = crate::store_http::store_client().await;
     // POP3 only ever exposes the INBOX, and mailbox ids are UUIDs - the
     // legacy `mailbox_id=0` literal matched nothing, so STAT reported 0
-    // messages and every POP3 journey failed on an empty mailbox
-    // (PROTO-09). Resolve the inbox role first.
+    // messages and every POP3 journey failed on an empty mailbox.
+    // Resolve the inbox role first.
     let Some(inbox_id) = inbox_mailbox_id(session, auth).await else {
         return Vec::new();
     };

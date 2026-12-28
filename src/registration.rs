@@ -13,7 +13,7 @@ use sentin8::registration::{
 use utoipa::OpenApi;
 
 /// The Shield text of the declared scope-mirror set - public so the
-/// policy wiring tests (POLICY-7) assert against the REAL seed.
+/// policy wiring tests assert against the REAL seed.
 pub const SCOPE_MIRROR_POLICIES: &str = "permit(principal, action == Action::\"email8:mail:read\", resource) when { principal.scopes.contains(\"email8:mail:read\") };
 permit(principal, action == Action::\"email8:mail:read\", resource) when { principal.scopes.contains(\"email8:mail:write\") };
 permit(principal, action == Action::\"email8:mail:read\", resource) when { principal.scopes.contains(\"email8:admin:users\") };
@@ -82,7 +82,7 @@ const M2M_GRANTS: &[M2mGrant] = &[
         ],
     },
     M2mGrant {
-        // The TLS-plane hostname resolver's lookup workload (TLS-RLS-4): cache
+        // The TLS-plane hostname resolver's lookup workload cache
         // miss calls Sys `GET /v1/resolve/hostname` - without this
         // declared row user-token requests 401 at identity resolution
         // ("workload 'email8-access-tls' is not enrolled").
@@ -200,7 +200,7 @@ const SQL_1_INIT: &str = include_str!("../sql/init.sql");
 const SQL_2_AUDIT: &str = include_str!("../sql/audit.sql");
 
 fn openapi_spec() -> serde_json::Value {
-    // Portable stub when #[path]-included from tests (POLICY-7): the real
+    // Portable stub when #[path]-included from tests the real
     // derive lives in the crate's openapi module, which tests don't link.
     #[cfg(not(test))]
     {

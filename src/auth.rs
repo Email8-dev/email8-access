@@ -128,7 +128,7 @@ pub async fn verify(
     // policy's holder branch admits
     // `sentin8_current_sentin8_auth_user_id() IS NOT NULL` - the former
     // 1-arg stamp left it NULL and every LOGIN failed with "no mailbox
-    // account for this user" (E2E-ACCESS-1, found by the lifecycle
+    // account for this user" (found by the lifecycle
     // suite's IMAP leg). Transaction-local: the bind query shares the
     // same transaction.
     let mut tx = pool

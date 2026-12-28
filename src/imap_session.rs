@@ -84,8 +84,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
             // While an IDLE is in progress the session must still ANNOUNCE
             // new mail (RFC 2177 §3) - the client sends nothing until DONE,
             // so a full-length read would never wake up and the EXISTS
-            // would only be reported after the client had already given up
-            // (IMAP-06). Idling reads therefore use a short poll interval
+            // would only be reported after the client had already given up.
+            // Idling reads therefore use a short poll interval
             // and check the mailbox listing between reads.
             let read_timeout = if self.idling.is_some() {
                 std::time::Duration::from_secs(1)
@@ -604,7 +604,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                 // handler answered the tag IMMEDIATELY with an untagged
                 // `* OK IDLE started` and no continuation, so a conforming
                 // client waited for a `+` that never came and every IDLE
-                // test failed on "not accepted" (IMAP-06).
+                // test failed on "not accepted".
                 self.write_raw("+ idling\r\n").await?;
                 self.idling = Some((tag.to_string(), self.listing.len()));
             }
@@ -615,7 +615,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                     // The listing is a SNAPSHOT taken at SELECT, so a message
                     // delivered during the idle is invisible until we
                     // re-read it - the whole point of IDLE is to announce
-                    // exactly that (IMAP-06).
+                    // exactly that.
                     if let (Some((mailbox_id, _, _)), Some(auth)) =
                         (self.selected, self.auth.clone())
                     {
@@ -1087,7 +1087,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
                         // `\Seen` and `$seen` are the same state under two
                         // names (RFC 9051 §2.3.2 / RFC 8621 §4.1.1). Storing
                         // the wire form verbatim left a bare `seen` keyword
-                        // that no JMAP client recognises (PROTO-07).
+                        // that no JMAP client recognises.
                         let keywords: Vec<String> = flags
                             .iter()
                             .map(|f| email8::imap_proto::imap_flag_to_keyword(f))
@@ -1411,7 +1411,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapSession<S> {
             // The store's mailbox ids are UUIDs (the P1 migration moved
             // them off the legacy numeric ids) - accept either form so a
             // stringified UUID reaches the store's ingest/append body
-            // (E2E-APPEND-1: the former as_i64() always failed and the
+            // (the former as_i64() always failed and the
             // APPEND reported "mailbox not found" for every real mailbox).
             .and_then(|v| {
                 v.as_i64()

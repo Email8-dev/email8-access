@@ -111,7 +111,7 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
     );
     // The service_type MUST be the colon registry form (`email8:access` -
     // captain's registry key and the gate's lookups); the dash form is
-    // the BINARY name only (E2E-GATE-1: a dash-form publish left the
+    // the BINARY name only (a dash-form publish left the
     // gate without a listener map).
     email8::gate::contracts::listener_registry::publish(
         &config.valkey_url,

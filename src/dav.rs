@@ -1282,7 +1282,7 @@ mod tests {
     fn proppatch_skips_prop_wrapper() {
         // RFC 4918 §9.2: the set's prop wrapper must not surface as a
         // property name - the OLD parser captured `d:prop` as the name
-        // and stored an empty value for it (found by the DAV-06 round
+        // and stored an empty value for it (found by the round
         // trip: dead_properties held {"d:prop": ""}).
         let body = br#"<?xml version="1.0" encoding="utf-8"?><d:propertyupdate xmlns:d="DAV:"><d:set><d:prop><d:displayname>Renamed</d:displayname></d:prop></d:set></d:propertyupdate>"#;
         let updates = parse_proppatch(body);
